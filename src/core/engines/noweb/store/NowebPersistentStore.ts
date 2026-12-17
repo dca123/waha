@@ -52,6 +52,11 @@ import {
 import { INowebLidPNRepository, LidToPN } from './INowebLidPNRepository';
 import { INowebStorage } from './INowebStorage';
 import { INowebStore } from './INowebStore';
+import {
+  mergePollUpdates,
+  pollVoterIds,
+  PollVoterAltLookup,
+} from './poll-updates-merge';
 import { LabelAssociationType } from '../labels/LabelAssociationType';
 import esm from '@waha/vendor/esm';
 import { StatusStringToStatus } from '@waha/core/utils/acks';
@@ -402,6 +407,20 @@ export class NowebPersistentStore implements INowebStore {
 
       // It can overwrite the key, so we need to delete it
       delete fields['key'];
+      // An update carries only the new vote, merge it into the stored votes.
+      // Write a new array into `fields`, update.update.pollUpdates must stay
+      // as-is because the poll.vote webhook reads pollUpdates[0].
+      if (Array.isArray(fields.pollUpdates)) {
+        const altOf = await this.pollVoterAltLookup(
+          message.pollUpdates,
+          fields.pollUpdates,
+        );
+        fields.pollUpdates = mergePollUpdates(
+          message.pollUpdates,
+          fields.pollUpdates,
+          altOf,
+        );
+      }
       Object.assign(message, fields);
       // In case of revoked messages - remove it
       // TODO: May be we should save the flag instead of completely removing the message
@@ -412,6 +431,37 @@ export class NowebPersistentStore implements INowebStore {
         await this.messagesRepo.deleteByJidByIds(jid, [update.key.id]);
       }
     }
+  }
+
+  /**
+   * LID <-> PN lookup for poll voter ids,
+   * so the same person voting as LID and as PN counts once
+   */
+  private async pollVoterAltLookup(
+    existing: any[] | null | undefined,
+    incoming: any[] | null | undefined,
+  ): Promise<PollVoterAltLookup> {
+    const ids = new Set<string>();
+    for (const update of [...(existing || []), ...(incoming || [])]) {
+      for (const id of pollVoterIds(update?.pollUpdateMessageKey)) {
+        ids.add(id);
+      }
+    }
+    const alts = new Map<string, string | null>();
+    for (const id of ids) {
+      try {
+        if (id.endsWith('@lid')) {
+          alts.set(id, await this.lidRepo.findPNByLid(id));
+        } else if (id.endsWith('@s.whatsapp.net')) {
+          alts.set(id, await this.lidRepo.findLidByPN(id));
+        }
+      } catch (err) {
+        this.logger.debug(`poll vote lid/pn lookup failed for '${id}': ${err}`);
+      }
+    }
+    return function altOf(id: string) {
+      return alts.get(id) || null;
+    };
   }
 
   private async onMessageDelete(item) {

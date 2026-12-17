@@ -24,6 +24,7 @@ import makeOrderedDictionary from './make-ordered-dictionary';
 import { ObjectRepository } from './object-repository';
 import { LabelAssociationType } from '@waha/core/engines/noweb/labels/LabelAssociationType';
 import esm from '@waha/vendor/esm';
+import { mergePollUpdates } from '../poll-updates-merge';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const KeyedDB = require('@adiwajshing/keyed-db').default;
@@ -306,7 +307,20 @@ export default (config: BaileysInMemoryStoreConfig) => {
           }
         }
 
-        const result = list.updateAssign(key.id!, update);
+        // An update carries only the new vote, merge it into the stored votes.
+        // Merge on a copy, the event object must stay unchanged.
+        let assign = update;
+        if (Array.isArray(update?.pollUpdates)) {
+          const stored = list.get(key.id!);
+          assign = {
+            ...update,
+            pollUpdates: mergePollUpdates(
+              stored?.pollUpdates,
+              update.pollUpdates,
+            ),
+          };
+        }
+        const result = list.updateAssign(key.id!, assign);
         if (!result) {
           logger.debug({ update }, 'got update for non-existent message');
         }
