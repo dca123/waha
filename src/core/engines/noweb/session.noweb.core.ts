@@ -70,6 +70,7 @@ import {
 } from '@waha/core/engines/noweb/noweb.newsletter';
 import { NowebAuthFactoryCore } from '@waha/core/engines/noweb/NowebAuthFactoryCore';
 import { NowebInMemoryStore } from '@waha/core/engines/noweb/store/NowebInMemoryStore';
+import { pollCreatorKeyIds } from '@waha/core/engines/noweb/poll-creator-ids';
 import { NoLastMessageInChatException } from '@waha/core/engines/noweb/noweb.exceptions';
 import { NotImplementedByEngineError } from '@waha/core/exceptions';
 import { toVcardV3 } from '@waha/core/vcard';
@@ -834,9 +835,16 @@ export class WhatsappSessionNoWebCore extends WhatsappSession {
           jidNormalizedUser(key?.participant),
           jidNormalizedUser(key?.remoteJid),
         ];
+        // For a group poll created by someone else, the creator is
+        // pollCreationMessageKey.participant (LID or PN), not the voter
+        const creatorKeyIds = await pollCreatorKeyIds(creationMsgKey, {
+          loadMessage: (jid, id) => this.store?.loadMessage(jid, id),
+          lidMapping: this.sock?.signalRepository?.lidMapping,
+          logger: this.logger,
+        });
         let creators: string[] = creationMsgKey.fromMe
-          ? [...myIds, ...participantIds]
-          : [...participantIds, ...myIds];
+          ? [...myIds, ...participantIds, ...creatorKeyIds]
+          : [...creatorKeyIds, ...participantIds, ...myIds];
         let votes: string[] = key.fromMe
           ? [...myIds, ...participantIds]
           : [...participantIds, ...myIds];
